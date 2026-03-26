@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Grain Spoilage Monitor | BLE Dashboard</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        :root { 
+            --bg: #0f172a; 
+            --card: #1e293b; 
+            --accent: #f59e0b; 
+            --success: #22c55e; 
+            --danger: #ef4444; 
+            --text: #f8fafc; 
+            --text-dim: #94a3b8; 
+        }
+
+        body { 
+            background-color: var(--bg); color: var(--text); 
+            font-family: 'Segoe UI', sans-serif; margin: 0; padding: 20px; 
+            display: flex; justify-content: center; 
+        }
+
+        .container { width: 100%; max-width: 600px; position: relative; }
+        h1 { text-align: center; color: var(--accent); margin-bottom: 30px; }
+
+        /* Settings Icon */
+        .settings-btn {
+            position: absolute; top: 0; right: 0;
+            background: none; border: none; font-size: 28px; cursor: pointer;
+            color: var(--text-dim); transition: 0.3s;
+        }
+        .settings-btn:hover { color: white; transform: rotate(90deg); }
+
+        .card { 
+            background: var(--card); border-radius: 20px; 
+            padding: 24px; margin-bottom: 20px; 
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.3); 
+        }
+
+        .stat-label { font-size: 11px; color: var(--text-dim); text-transform: uppercase; font-weight: bold; }
+        .stat-val { font-size: 32px; font-weight: bold; color: white; margin-top: 5px;}
+        .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; }
+
+        .btn { 
+            width: 100%; padding: 14px; border: none; border-radius: 12px; 
+            font-size: 16px; font-weight: 600; cursor: pointer; color: white; 
+            margin-top: 10px; transition: all 0.2s;
+        }
+        .btn-blue { background: #3b82f6; }
+        .btn-green { background: var(--success); }
+        .btn-outline { background: transparent; border: 2px solid #334155; color: white; }
+
+        .alert-box { 
+            background: rgba(239, 68, 68, 0.15); border: 2px solid var(--danger); 
+            padding: 20px; border-radius: 15px; margin-bottom: 20px; 
+            text-align: center; display: none; animation: pulse 2s infinite;
+        }
+
+        @keyframes pulse {
+            0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.4); }
+            70% { box-shadow: 0 0 0 15px rgba(239, 68, 68, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+        }
+
+        #dashboard-ui { display: none; }
+
+        /* Modal Styles */
+        .modal {
+            display: none; position: fixed; z-index: 100; left: 0; top: 0;
+            width: 100%; height: 100%; background-color: rgba(0,0,0,0.8);
+            justify-content: center; align-items: center;
+        }
+        .modal-content {
+            background-color: var(--bg); padding: 30px; border-radius: 20px;
+            width: 90%; max-width: 400px; border: 1px solid #334155;
+            box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.5); text-align: center;
+        }
+        .modal input {
+            background: #334155; border: none; color: white; padding: 14px;
+            border-radius: 10px; font-size: 20px; width: 100%;
+            box-sizing: border-box; margin: 15px 0; text-align: center; outline: none;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <button class="settings-btn" id="openSettingsBtn" style="display:none;">⚙️</button>
+    <h1>🌾 Smart Grain Silo</h1>
+
+    <div class="card" id="conn-card" style="text-align: center;">
+        <p style="color: var(--text-dim);">Connect to ESP32 to monitor storage.</p>
+        <button id="connectBtn" class="btn btn-blue">Connect Bluetooth</button>
+    </div>
+
+    <div id="dashboard-ui">
+        <div id="alert-section" class="alert-box">
+            <div style="color:var(--danger); font-weight:900; font-size: 22px;">⚠️ SPOILAGE DETECTED</div>
+            <div style="color:white; font-size:14px; margin-top: 5px;">High VOC levels. Limit Exceeded.</div>
+        </div>
+
+        <div class="grid-2">
+            <div class="card" style="text-align: center;">
+                <div class="stat-label">Temperature</div>
+                <div id="temp-val" class="stat-val" style="color: #38bdf8;">-- °C</div>
+            </div>
+            <div class="card" style="text-align: center;">
+                <div class="stat-label">Humidity</div>
+                <div id="hum-val" class="stat-val" style="color: #a855f7;">-- %</div>
+            </div>
+        </div>
+
+        <div class="grid-2">
+            <div class="card" style="text-align: center; border-bottom: 4px solid var(--success);" id="gas-card">
+                <div class="stat-label">Current Gas Level</div>
+                <div id="gas-val" class="stat-val" style="color: var(--success);">--</div>
+            </div>
+            <div class="card" style="text-align: center; border-bottom: 4px solid var(--accent);">
+                <div class="stat-label">Alarm Threshold</div>
+                <div id="thr-val" class="stat-val" style="color: var(--accent);">--</div>
+            </div>
+        </div>
+
+        <div class="card">
+            <h3 style="margin-top: 0; color: var(--text-dim); font-size: 14px;">Real-Time Gas Plot</h3>
+            <canvas id="gasChart"></canvas>
+        </div>
+    </div>
+</div>
+
+<div id="settingsModal" class="modal">
+    <div class="modal-content">
+        <h2 style="color: var(--accent); margin-top: 0;">Calibration & Settings</h2>
+        <p style="color: var(--text-dim); font-size: 14px;">Set the gas level at which the alarm triggers.</p>
+        
+        <div style="background: rgba(56, 189, 248, 0.1); padding: 15px; border-radius: 10px; margin-bottom: 20px;">
+            <div class="stat-label">Live Baseline Reading</div>
+            <div id="live-baseline" style="font-size: 24px; font-weight: bold; color: #38bdf8;">--</div>
+            <button id="autoCalibrateBtn" class="btn btn-blue" style="font-size: 14px; padding: 10px;">Auto-Set (Baseline + 300)</button>
+        </div>
+
+        <div style="border-top: 1px solid #334155; margin: 20px 0;"></div>
+        
+        <div class="stat-label">Manual Threshold Override</div>
+        <input type="number" id="manualThrInput" placeholder="e.g. 1500">
+        <button id="saveManualBtn" class="btn btn-green">Save Manual Level</button>
+        
+        <button id="closeModalBtn" class="btn btn-outline" style="margin-top: 20px;">Close Settings</button>
+    </div>
+</div>
+
+<script>
+    const SERVICE_UUID = "19b10000-e8f2-537e-4f6c-d104768a1214";
+    const DATA_UUID    = "19b10001-e8f2-537e-4f6c-d104768a1214";
+
+    let myCharacteristic;
+    let currentGasLevel = 0; 
+    let currentThreshold = 0;
+
+    let chart;
+    const maxDataPoints = 30; 
+    let chartData = Array(maxDataPoints).fill(0);
+    let chartLabels = Array(maxDataPoints).fill('');
+
+    const ctx = document.getElementById('gasChart').getContext('2d');
+    chart = new Chart(ctx, {
+        type: 'line',
+        data: {
+            labels: chartLabels,
+            datasets: [{ label: 'Gas Level', data: chartData, borderColor: '#22c55e', backgroundColor: 'rgba(34, 197, 94, 0.1)', fill: true, tension: 0.4, pointRadius: 0 }]
+        },
+        options: { animation: { duration: 0 }, plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true, suggestedMax: 2000, grid: { color: '#334155' }, ticks: { color: '#94a3b8' } }, x: { display: false } } }
+    });
+
+    document.getElementById('connectBtn').addEventListener('click', async () => {
+        try {
+            const device = await navigator.bluetooth.requestDevice({ 
+                filters: [{ name: 'Grain_Sensor_ESP32' }], 
+                optionalServices: [SERVICE_UUID] 
+            });
+            const server = await device.gatt.connect();
+            const service = await server.getPrimaryService(SERVICE_UUID);
+            myCharacteristic = await service.getCharacteristic(DATA_UUID); 
+
+            document.getElementById('conn-card').style.display = "none";
+            document.getElementById('dashboard-ui').style.display = "block";
+            document.getElementById('openSettingsBtn').style.display = "block";
+
+            await myCharacteristic.startNotifications();
+            myCharacteristic.addEventListener('characteristicvaluechanged', (event) => {
+                const rawString = new TextDecoder('utf-8').decode(event.target.value);
+                updateDashboard(rawString);
+            });
+            
+            device.addEventListener('gattserverdisconnected', () => { alert("Bluetooth Disconnected!"); location.reload(); });
+        } catch (e) { alert("Connection failed. Check ESP32 power and Live Server."); }
+    });
+
+    function updateDashboard(rawString) {
+        const parts = rawString.split(',');
+        if(parts.length < 5) return;
+
+        const temp = parts[0];
+        const hum = parts[1];
+        currentGasLevel = parseInt(parts[2]);
+        const isSpoiled = parts[3]; 
+        currentThreshold = parseInt(parts[4]);
+
+        document.getElementById('temp-val').innerText = temp + " °C";
+        document.getElementById('hum-val').innerText = hum + " %";
+        document.getElementById('gas-val').innerText = currentGasLevel;
+        document.getElementById('thr-val').innerText = currentThreshold;
+        
+        document.getElementById('live-baseline').innerText = currentGasLevel;
+
+        const gasCard = document.getElementById('gas-card');
+        const alertSection = document.getElementById('alert-section');
+
+        if (isSpoiled === "1") {
+            alertSection.style.display = "block";
+            gasCard.style.borderBottomColor = "var(--danger)";
+            document.getElementById('gas-val').style.color = "var(--danger)";
+            chart.data.datasets[0].borderColor = '#ef4444'; 
+            chart.data.datasets[0].backgroundColor = 'rgba(239, 68, 68, 0.1)';
+        } else {
+            alertSection.style.display = "none";
+            gasCard.style.borderBottomColor = "var(--success)";
+            document.getElementById('gas-val').style.color = "var(--success)";
+            chart.data.datasets[0].borderColor = '#22c55e'; 
+            chart.data.datasets[0].backgroundColor = 'rgba(34, 197, 94, 0.1)';
+        }
+
+        chartData.push(currentGasLevel);
+        chartData.shift(); 
+        chart.update();
+    }
+
+    const modal = document.getElementById('settingsModal');
+
+    document.getElementById('openSettingsBtn').onclick = () => { 
+        modal.style.display = "flex"; 
+        document.getElementById('manualThrInput').value = currentThreshold; 
+    }
+    document.getElementById('closeModalBtn').onclick = () => { modal.style.display = "none"; }
+
+    async function sendNewThreshold(value) {
+        if (!myCharacteristic) return alert("Bluetooth not connected!");
+        try {
+            const commandString = "THR:" + value;
+            await myCharacteristic.writeValue(new TextEncoder().encode(commandString));
+            alert("✅ Threshold successfully updated to " + value + "!");
+            modal.style.display = "none";
+        } catch (error) {
+            console.error(error);
+            alert("Failed to send data to ESP32.");
+        }
+    }
+
+    document.getElementById('autoCalibrateBtn').onclick = () => {
+        let newThr = currentGasLevel + 300; 
+        sendNewThreshold(newThr);
+    }
+
+    document.getElementById('saveManualBtn').onclick = () => {
+        let manualValue = document.getElementById('manualThrInput').value;
+        if(manualValue && manualValue > 0) {
+            sendNewThreshold(manualValue);
+        } else {
+            alert("Please enter a valid number.");
+        }
+    }
+</script>
+
+</body>
+</html>
